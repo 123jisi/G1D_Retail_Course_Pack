@@ -286,7 +286,17 @@ def main() -> None:
     for ti in sorted(by_task):
         grp = list(by_task[ti])
         rng.shuffle(grp)
-        n_val = min(args.val_per_task, max(1, len(grp) // 8)) if len(grp) >= 4 else 0
+        if len(grp) >= 4:
+            n_val = min(args.val_per_task, max(1, len(grp) // 8))
+        elif len(grp) >= 2 and args.val_per_task > 0:
+            n_val = 1
+            print(
+                f"WARNING: Task '{task_prompts[ti]}' has only {len(grp)} episodes (<4); "
+                "holding out 1 episode for val smoke-testing.",
+                flush=True,
+            )
+        else:
+            n_val = 0
         val_recs.extend(grp[:n_val])
         train_recs.extend(grp[n_val:])
 
@@ -295,6 +305,11 @@ def main() -> None:
     write_split(train_dir, train_recs, task_prompts, template_info, q_left_fixed)
     if val_recs:
         write_split(val_dir, val_recs, task_prompts, template_info, q_left_fixed)
+    else:
+        print(
+            "WARNING: No validation episodes available (need >=2 episodes in at least one task for bin/04_train.sh).",
+            flush=True,
+        )
 
     norm_targets = [args.output_dir]
     if args.also_write_norm_to is not None:

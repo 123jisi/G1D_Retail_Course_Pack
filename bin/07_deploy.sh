@@ -91,15 +91,36 @@ elif mode == 'server':
 else:
     lock_chassis = '1' if bool(task_cfg.get('lock_chassis', False)) else '0'
 
+def resolve_pointer(meta_file: Path, rdir: Path) -> str | None:
+    if not meta_file.is_file():
+        return None
+    meta = json.loads(meta_file.read_text(encoding='utf-8'))
+    cands = []
+    if meta.get('rel_path'):
+        cands.append(rdir / str(meta['rel_path']))
+    if meta.get('path'):
+        rp = Path(str(meta['path']))
+        cands.append(rp)
+        if rp.parent.name in ('checkpoints', 'best_weights'):
+            cands.append(rdir / rp.parent.name / rp.name)
+        elif rp.name == 'pretrained_model' and rp.parent.parent.name in ('checkpoints', 'best_weights'):
+            cands.append(rdir / rp.parent.parent.name / rp.parent.name)
+    if meta.get('step') is not None:
+        sd = f"{int(meta['step']):06d}"
+        cands.extend([rdir / 'checkpoints' / sd, rdir / 'best_weights' / sd])
+    for c in cands:
+        for w in (c / 'pretrained_model/adapter_model.safetensors', c / 'adapter_model.safetensors'):
+            if w.is_file():
+                return str(w.resolve())
+        if c.exists():
+            return str(c.resolve())
+    return None
+
 ckpt_resolved = ckpt_arg
-if ckpt_arg == 'best' and (run_dir / 'best.json').is_file():
-    p = Path(json.loads((run_dir / 'best.json').read_text(encoding='utf-8'))['path'])
-    cand = p / 'pretrained_model/adapter_model.safetensors'
-    ckpt_resolved = str(cand if cand.is_file() else p)
-elif ckpt_arg == 'latest' and (run_dir / 'checkpoints/latest.json').is_file():
-    p = Path(json.loads((run_dir / 'checkpoints/latest.json').read_text(encoding='utf-8'))['path'])
-    cand = p / 'pretrained_model/adapter_model.safetensors'
-    ckpt_resolved = str(cand if cand.is_file() else p)
+if ckpt_arg == 'best':
+    ckpt_resolved = resolve_pointer(run_dir / 'best.json', run_dir) or ckpt_arg
+elif ckpt_arg == 'latest':
+    ckpt_resolved = resolve_pointer(run_dir / 'checkpoints/latest.json', run_dir) or ckpt_arg
 
 print(f"export PI05_TASK_PROMPT={shlex.quote(prompt)}")
 print(f"export PI05_LOCK_CHASSIS={shlex.quote(lock_chassis)}")

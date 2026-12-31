@@ -106,8 +106,12 @@ setup_pi05() {
   echo "==> 自检 $PI05_ENV ($py)..."
   PYTHONPATH="$PACK_ROOT/deploy/third_party/lerobot/src:$PACK_ROOT/deploy" \
     "$py" -c "
-import torch, transformers, peft, pyarrow, av, cv2, matplotlib, tensorboard, websockets, msgpack, yaml
+import torch, transformers, peft, accelerate, datasets, draccus, gymnasium, termcolor
+import pyarrow, av, cv2, scipy, matplotlib, tensorboard, websockets, msgpack, yaml, zmq
 from lerobot.policies.pi05.modeling_pi05 import PI05Policy
+from lerobot.configs.train import TrainPipelineConfig
+import lerobot.scripts.lerobot_train as _lt
+from pi05_deploy.policy import Policy
 print('PI05_ENV_OK:', 'torch=', torch.__version__, 'cuda_built=', torch.version.cuda, 'transformers=', transformers.__version__, 'peft=', peft.__version__)
 "
 }

@@ -33,7 +33,7 @@ course_load_config() {
     exit 2
   fi
   eval "$(python3 - "$cfg_file" "$PACK_ROOT" <<'PY'
-import json, os, shlex, sys
+import json, os, shlex, subprocess, sys
 from pathlib import Path
 
 cfg_path, root_str = Path(sys.argv[1]).resolve(), sys.argv[2]
@@ -66,9 +66,32 @@ ev = cfg.get('eval', {})
 dep = cfg.get('deploy', {})
 ctl = dep.get('control', {})
 
+img_host = os.environ.get('PI05_IMAGE_HOST') or str(dep.get('robot_image_host', '192.168.123.164'))
 iface = os.environ.get('PI05_NETWORK_INTERFACE') or dep.get('network_interface', 'auto')
 if iface == 'auto':
-    iface = 'enp4s0' if Path('/sys/class/net/enp4s0').exists() else 'eno1'
+    parts = img_host.strip().split('.')
+    prefix = '.'.join(parts[:3]) + '.' if len(parts) == 4 and all(p.isdigit() for p in parts) else '192.168.123.'
+    detected = None
+    try:
+        out = subprocess.check_output(['ip', '-o', '-4', 'addr', 'show'], text=True, timeout=2)
+        for line in out.splitlines():
+            cols = line.split()
+            if len(cols) >= 4 and cols[1] != 'lo' and cols[3].startswith(prefix):
+                detected = cols[1]
+                break
+    except Exception:
+        pass
+    if not detected:
+        for cand in ('enp4s0', 'eno1'):
+            if Path(f'/sys/class/net/{cand}').exists():
+                detected = cand
+                break
+    if not detected and Path('/sys/class/net').is_dir():
+        for p in sorted(Path('/sys/class/net').iterdir()):
+            if p.name != 'lo' and p.name.startswith(('en', 'eth')):
+                detected = p.name
+                break
+    iface = detected or 'eno1'
 
 exports = {
     'COURSE_CONFIG': str(cfg_path),

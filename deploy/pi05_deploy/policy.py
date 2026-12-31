@@ -81,6 +81,37 @@ def _numeric_step_dirs(parent: Path) -> list[tuple[int, Path]]:
     return sorted(found, key=lambda pair: pair[0])
 
 
+def _resolve_pointer_meta(meta_path: Path, run: Path) -> Path | None:
+    if not meta_path.is_file():
+        return None
+    try:
+        meta = json.loads(meta_path.read_text(encoding='utf-8'))
+        candidates: list[Path] = []
+        if meta.get('rel_path'):
+            candidates.append(run / str(meta['rel_path']))
+        for key in ('pretrained_model', 'checkpoint_dir', 'path', 'adapter_path'):
+            val = meta.get(key)
+            if val:
+                rp = Path(str(val))
+                candidates.append(rp)
+                if rp.parent.name in ('checkpoints', 'best_weights'):
+                    candidates.append(run / rp.parent.name / rp.name)
+                elif rp.name == 'pretrained_model' and rp.parent.parent.name in ('checkpoints', 'best_weights'):
+                    candidates.append(run / rp.parent.parent.name / rp.parent.name)
+        for cand in candidates:
+            if cand.is_file() and cand.name == 'adapter_model.safetensors':
+                return cand.resolve()
+            for sub in (cand / 'pretrained_model/adapter_model.safetensors', cand / 'adapter_model.safetensors'):
+                if sub.is_file():
+                    return sub.resolve()
+        step_val = meta.get('step')
+        if step_val is not None:
+            return resolve_default_checkpoint(run, str(int(step_val)))
+    except Exception:
+        return None
+    return None
+
+
 def resolve_default_checkpoint(run_dir: Path = DEFAULT_RUN_DIR, selector: str = 'latest') -> Path:
     run = run_dir.expanduser().resolve(strict=True)
     sel = (selector or 'latest').strip().lower()
@@ -88,6 +119,7 @@ def resolve_default_checkpoint(run_dir: Path = DEFAULT_RUN_DIR, selector: str = 
         step_name = f'{int(sel):06d}'
         for cand in (
             run / 'checkpoints' / step_name / 'pretrained_model' / 'adapter_model.safetensors',
+            run / 'best_weights' / step_name / 'pretrained_model' / 'adapter_model.safetensors',
             run / 'best_weights' / step_name / 'adapter_model.safetensors',
             run / 'checkpoints' / step_name / 'adapter_model.safetensors',
         ):
@@ -96,29 +128,17 @@ def resolve_default_checkpoint(run_dir: Path = DEFAULT_RUN_DIR, selector: str = 
         raise FileNotFoundError(f'Checkpoint step {step_name} not found under {run}')
 
     if sel == 'best':
+        found = _resolve_pointer_meta(run / 'best.json', run)
+        if found is not None:
+            return found
         for _step, d in reversed(_numeric_step_dirs(run / 'best_weights')):
             for cand in (d / 'adapter_model.safetensors', d / 'pretrained_model/adapter_model.safetensors'):
                 if cand.is_file():
                     return cand.resolve()
 
-    latest_json = run / 'checkpoints/latest.json'
-    if latest_json.is_file():
-        try:
-            meta = json.loads(latest_json.read_text(encoding='utf-8'))
-            for key in ('pretrained_model', 'checkpoint_dir', 'path', 'adapter_path'):
-                val = meta.get(key)
-                if val:
-                    p = Path(val)
-                    if p.is_file():
-                        return p.resolve()
-                    for sub in (p / 'adapter_model.safetensors', p / 'pretrained_model/adapter_model.safetensors'):
-                        if sub.is_file():
-                            return sub.resolve()
-            step_val = meta.get('step')
-            if step_val is not None:
-                return resolve_default_checkpoint(run, str(int(step_val)))
-        except Exception:
-            pass
+    found_latest = _resolve_pointer_meta(run / 'checkpoints/latest.json', run)
+    if found_latest is not None:
+        return found_latest
 
     for _step, d in reversed(_numeric_step_dirs(run / 'checkpoints')):
         for cand in (d / 'pretrained_model/adapter_model.safetensors', d / 'adapter_model.safetensors'):
@@ -130,7 +150,9 @@ def resolve_default_checkpoint(run_dir: Path = DEFAULT_RUN_DIR, selector: str = 
 def resolve_lora_dir(checkpoint: str | Path) -> tuple[Path, Path]:
     raw = str(checkpoint).strip()
     if raw.lower() in ('auto', 'latest', 'best') or raw.isdigit():
-        weight = resolve_default_checkpoint(DEFAULT_RUN_DIR, 'latest' if raw.lower() == 'auto' else raw)
+        env_run = os.environ.get('PI05_RUN_DIR', '').strip()
+        active_run = Path(env_run) if env_run and Path(env_run).expanduser().is_dir() else DEFAULT_RUN_DIR
+        weight = resolve_default_checkpoint(active_run, 'latest' if raw.lower() == 'auto' else raw)
         return weight.parent, weight
 
     target = Path(checkpoint).expanduser().resolve(strict=True)
@@ -393,8 +415,10 @@ def _build_ds_meta(norm_stats_path: Path, state_names: list[str], action_names: 
         cam: {'dtype': 'video', 'shape': [480, 640, 3], 'names': ['height', 'width', 'channel']}
         for cam in LEROBOT_CAMERAS
     }
-    features['observation.state'] = {'dtype': 'float32', 'shape': [STATE_DIM], 'names': list(state_names)}
-    features['action'] = {'dtype': 'float32', 'shape': [ACTION_DIM], 'names': list(action_names)}
+    state_dim = int(stats['observation.state']['q01'].shape[0])
+    action_dim = int(stats['action']['q01'].shape[0])
+    features['observation.state'] = {'dtype': 'float32', 'shape': [state_dim], 'names': list(state_names)}
+    features['action'] = {'dtype': 'float32', 'shape': [action_dim], 'names': list(action_names)}
     return SimpleNamespace(
         features=features,
         stats=stats,

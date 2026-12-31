@@ -21,6 +21,7 @@ from pi05_deploy.policy import (
     MODEL_ID,
     ROOT,
     STATE_DIM,
+    _build_ds_meta,
     build_rtc_leftover_norm,
     decode_delta_joint_action28,
     extract_joint_state26,
@@ -208,6 +209,44 @@ class TeaV21DeployTests(unittest.TestCase):
                         os.environ.pop(k, None)
                     else:
                         os.environ[k] = v
+
+    def test_ds_meta_and_cross_machine_best_checkpoint(self) -> None:
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            run_dir = Path(td) / '04_train_exports28d'
+            pm = run_dir / 'checkpoints/015000/pretrained_model'
+            pm.mkdir(parents=True)
+            (pm / 'adapter_model.safetensors').write_bytes(b'placeholder')
+            (pm / 'adapter_config.json').write_text('{"r": 16, "lora_alpha": 16.0}\n', encoding='utf-8')
+            (run_dir / 'best.json').write_text(
+                json.dumps({'step': 15000, 'path': '/other_machine/work/04_train_exports28d/checkpoints/015000'}),
+                encoding='utf-8',
+            )
+            ns_path = run_dir / 'norm_stats.json'
+            ns_path.write_text(
+                json.dumps({
+                    'norm_stats': {
+                        'state': {k: [0.0] * 28 for k in ('min', 'max', 'mean', 'std', 'q01', 'q99')},
+                        'actions': {k: [0.0] * 28 for k in ('min', 'max', 'mean', 'std', 'q01', 'q99')},
+                    }
+                }),
+                encoding='utf-8',
+            )
+            ds_meta = _build_ds_meta(ns_path, [f's_{i}' for i in range(28)], [f'a_{i}' for i in range(28)])
+            self.assertEqual(ds_meta.features['observation.state']['shape'], [28])
+            self.assertEqual(ds_meta.features['action']['shape'], [28])
+
+            old_run = os.environ.get('PI05_RUN_DIR')
+            try:
+                os.environ['PI05_RUN_DIR'] = str(run_dir)
+                lora_dir, weight = resolve_lora_dir('best')
+                self.assertEqual(lora_dir, pm.resolve())
+                self.assertEqual(weight, (pm / 'adapter_model.safetensors').resolve())
+            finally:
+                if old_run is None:
+                    os.environ.pop('PI05_RUN_DIR', None)
+                else:
+                    os.environ['PI05_RUN_DIR'] = old_run
 
 
 if __name__ == '__main__':

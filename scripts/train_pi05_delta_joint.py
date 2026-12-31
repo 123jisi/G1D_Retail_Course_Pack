@@ -802,7 +802,14 @@ def run_train(
                 shutil.rmtree(target_dir)
             pending.rename(target_dir)
             saved_dir = target_dir
-            write_json(out_dir / "checkpoints" / "latest.json", {"step": step, "path": str(target_dir)})
+            write_json(
+                out_dir / "checkpoints" / "latest.json",
+                {
+                    "step": step,
+                    "path": str(target_dir),
+                    "rel_path": target_dir.relative_to(out_dir).as_posix(),
+                },
+            )
             print(f"SAVED_CHECKPOINT step={step} path={target_dir}", flush=True)
 
         if improved:
@@ -836,6 +843,7 @@ def run_train(
                 "test_loss": report["test_loss"],
                 "right_arm_dq_mae_rad": report["right_arm_dq_mae_rad"],
                 "path": str(saved_for_best),
+                "rel_path": saved_for_best.relative_to(out_dir).as_posix(),
             })
             if prev_owned is not None and prev_owned != saved_for_best and prev_owned.exists():
                 shutil.rmtree(prev_owned)
@@ -916,15 +924,35 @@ def main() -> None:
     if args.train_dir.resolve() == args.eval_dir.resolve():
         ap.error("Train and evaluation datasets must be different")
     norm_stats_path = args.output_dir / "norm_stats.json"
+    norm_meta_path = args.output_dir / "norm_metadata.json"
     if not norm_stats_path.exists():
-        norm_stats_path, _ = build_norm_stats(
-            args.train_dir, args.output_dir, protect_narrow_channels=args.protect_narrow_channels,
-            minimum_quantile_spans=args.minimum_quantile_spans,
-            left_arm_delta_min_span=args.left_arm_delta_min_span,
-        )
-    norm_metadata = json.loads((args.output_dir / "norm_metadata.json").read_text(encoding="utf-8"))
+        prep_norm = args.train_dir.parent / "norm_stats.json"
+        prep_meta = args.train_dir.parent / "norm_metadata.json"
+        if prep_norm.is_file() and prep_meta.is_file():
+            args.output_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(prep_norm, norm_stats_path)
+            shutil.copy2(prep_meta, norm_meta_path)
+        elif args.include_chassis_state:
+            raise FileNotFoundError(
+                f"Missing 28D norm_stats.json in {args.output_dir} (or {args.train_dir.parent}); "
+                "run `bash bin/03_prepare_and_norm.sh` first."
+            )
+        else:
+            norm_stats_path, _ = build_norm_stats(
+                args.train_dir, args.output_dir, protect_narrow_channels=args.protect_narrow_channels,
+                minimum_quantile_spans=args.minimum_quantile_spans,
+                left_arm_delta_min_span=args.left_arm_delta_min_span,
+            )
+    norm_metadata = json.loads(norm_meta_path.read_text(encoding="utf-8"))
+    recorded_ds = Path(norm_metadata["dataset"])
+    ds_mismatch = (
+        recorded_ds.resolve() != args.train_dir.resolve()
+        if recorded_ds.exists()
+        else recorded_ds.name != args.train_dir.name
+    )
     if (
-        Path(norm_metadata["dataset"]).resolve() != args.train_dir.resolve()
+        ds_mismatch
+        or int(norm_metadata.get("state_dim", len(STATE_JOINT_INDICES))) != len(STATE_JOINT_INDICES)
         or norm_metadata.get("protect_narrow_channels", False) != args.protect_narrow_channels
         or norm_metadata.get("minimum_quantile_spans") != args.minimum_quantile_spans
         or norm_metadata.get("left_arm_delta_min_span") != args.left_arm_delta_min_span

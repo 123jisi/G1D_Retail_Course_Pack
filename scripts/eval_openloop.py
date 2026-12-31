@@ -38,18 +38,38 @@ def sha256_file(p: Path) -> str:
     return h.hexdigest()
 
 
+def _resolve_pointer_json(meta_file: Path, run_dir: Path) -> Path:
+    meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    candidates: list[Path] = []
+    if meta.get("rel_path"):
+        candidates.append(run_dir / str(meta["rel_path"]))
+    if meta.get("path"):
+        raw_p = Path(str(meta["path"]))
+        candidates.append(raw_p)
+        if raw_p.parent.name in ("checkpoints", "best_weights"):
+            candidates.append(run_dir / raw_p.parent.name / raw_p.name)
+        elif raw_p.name == "pretrained_model" and raw_p.parent.parent.name in ("checkpoints", "best_weights"):
+            candidates.append(run_dir / raw_p.parent.parent.name / raw_p.parent.name)
+    if meta.get("step") is not None:
+        step_dir = f"{int(meta['step']):06d}"
+        candidates.extend([run_dir / "checkpoints" / step_dir, run_dir / "best_weights" / step_dir])
+    for cand in candidates:
+        pm = cand / "pretrained_model" if (cand / "pretrained_model").is_dir() else cand
+        if (pm / "adapter_model.safetensors").is_file():
+            return pm.resolve()
+    raise FileNotFoundError(f"Could not locate checkpoint referenced by {meta_file} under {run_dir}")
+
+
 def resolve_checkpoint_dir(ckpt_arg: str, run_dir: Path) -> Path:
     if ckpt_arg == "best":
         best_json = run_dir / "best.json"
         if best_json.is_file():
-            p = Path(json.loads(best_json.read_text(encoding="utf-8"))["path"])
-            return p / "pretrained_model" if (p / "pretrained_model").is_dir() else p
+            return _resolve_pointer_json(best_json, run_dir)
         raise FileNotFoundError(f"best.json not found in {run_dir}")
     if ckpt_arg == "latest":
         latest_json = run_dir / "checkpoints/latest.json"
         if latest_json.is_file():
-            p = Path(json.loads(latest_json.read_text(encoding="utf-8"))["path"])
-            return p / "pretrained_model" if (p / "pretrained_model").is_dir() else p
+            return _resolve_pointer_json(latest_json, run_dir)
         raise FileNotFoundError(f"checkpoints/latest.json not found in {run_dir}")
     p = Path(ckpt_arg)
     if p.is_file():
@@ -121,9 +141,16 @@ def main() -> None:
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
     device = torch.device(args.device if (args.device != "cuda" or torch.cuda.is_available()) else "cpu")
+    tokenizer_dir = Path(
+        os.environ.get("PI05_TOKENIZER_PATH") or (args.base_model / "tokenizer")
+    ).expanduser().resolve()
+    if not tokenizer_dir.is_dir():
+        raise FileNotFoundError(f"Tokenizer directory not found: {tokenizer_dir}")
 
     cfg = PreTrainedConfig.from_pretrained(str(ckpt_dir))
     cfg.use_peft = False
+    cfg.pretrained_path = str(args.base_model)
+    cfg.tokenizer_name = str(tokenizer_dir)
     policy = PI05Policy.from_pretrained(str(args.base_model), config=cfg)
     policy = PeftModel.from_pretrained(policy, str(ckpt_dir))
     policy.eval()
@@ -140,12 +167,19 @@ def main() -> None:
                 if not bool(torch.isfinite(sl).all().item()):
                     non_finite_params += int((~torch.isfinite(sl)).sum().item())
 
+    pre_overrides: dict = {"device_processor": {"device": str(device)}}
+    prep_cfg_path = ckpt_dir / "policy_preprocessor.json"
+    if prep_cfg_path.is_file():
+        prep_raw = json.loads(prep_cfg_path.read_text(encoding="utf-8"))
+        if any(s.get("registry_name") == "tokenizer_processor" for s in prep_raw.get("steps", [])):
+            pre_overrides["tokenizer_processor"] = {"tokenizer_name": str(tokenizer_dir)}
+
     pre = PolicyProcessorPipeline.from_pretrained(
         str(ckpt_dir),
         config_filename="policy_preprocessor.json",
         to_transition=batch_to_transition,
         to_output=transition_to_batch,
-        overrides={"device_processor": {"device": str(device)}},
+        overrides=pre_overrides,
     )
     post = PolicyProcessorPipeline.from_pretrained(
         str(ckpt_dir),

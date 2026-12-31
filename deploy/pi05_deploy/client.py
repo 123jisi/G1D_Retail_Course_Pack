@@ -1,19 +1,46 @@
 import argparse
 import os
+import subprocess
 from datetime import datetime
 from pathlib import Path
 from .policy import DEFAULT_TASK_PROMPT, MODEL_ID
 from .native_client import run
 
 
+def _detect_default_iface(robot_host: str) -> str:
+    env_iface = os.environ.get('PI05_NETWORK_INTERFACE', '').strip()
+    if env_iface and env_iface != 'auto':
+        return env_iface
+    parts = robot_host.strip().split('.')
+    prefix = '.'.join(parts[:3]) + '.' if len(parts) == 4 and all(p.isdigit() for p in parts) else '192.168.123.'
+    try:
+        out = subprocess.check_output(['ip', '-o', '-4', 'addr', 'show'], text=True, timeout=2)
+        for line in out.splitlines():
+            cols = line.split()
+            if len(cols) >= 4 and cols[1] != 'lo' and cols[3].startswith(prefix):
+                return cols[1]
+    except Exception:
+        pass
+    for cand in ('enp4s0', 'eno1'):
+        if Path(f'/sys/class/net/{cand}').exists():
+            return cand
+    net_dir = Path('/sys/class/net')
+    if net_dir.is_dir():
+        for p in sorted(net_dir.iterdir()):
+            if p.name != 'lo' and p.name.startswith(('en', 'eth')):
+                return p.name
+    return 'eno1'
+
+
 if __name__ == '__main__':
-    default_iface = os.environ.get('PI05_NETWORK_INTERFACE', 'enp4s0' if Path('/sys/class/net/enp4s0').exists() else 'eno1')
+    image_host_default = os.environ.get('PI05_IMAGE_HOST', '192.168.123.164')
+    default_iface = _detect_default_iface(image_host_default)
     p = argparse.ArgumentParser()
     p.add_argument('--check-only', action='store_true')
     p.add_argument('--check-model', action='store_true')
     p.add_argument('--server', default='ws://127.0.0.1:29651')
     p.add_argument('--network-interface', default=default_iface)
-    p.add_argument('--image-host', default=os.environ.get('PI05_IMAGE_HOST', '192.168.123.164'))
+    p.add_argument('--image-host', default=image_host_default)
     p.add_argument('--task', default=DEFAULT_TASK_PROMPT)
     p.add_argument('--smoothing', choices=('none', 'te', 'damped', 'te-damped'), default='te-damped')
     p.add_argument('--output-envelope', choices=('on', 'off'), default='on')
@@ -38,12 +65,11 @@ if __name__ == '__main__':
     args = p.parse_args()
     if args.check_model and not args.check_only:
         p.error('--check-model requires --check-only')
-    args.output = (
-        args.output
-        or str(Path(__file__).resolve().parents[1] / 'runtime')
-        + '/'
-        + ('check_' if args.check_only else 'live_')
-        + datetime.now().strftime('%Y%m%d_%H%M%S')
+    runtime_root = Path(
+        os.environ.get('PI05_RUNTIME_ROOT') or (Path(__file__).resolve().parents[1] / 'runtime')
+    ).expanduser()
+    args.output = args.output or str(
+        runtime_root / (('check_' if args.check_only else 'live_') + datetime.now().strftime('%Y%m%d_%H%M%S'))
     )
     raise SystemExit(
         run(

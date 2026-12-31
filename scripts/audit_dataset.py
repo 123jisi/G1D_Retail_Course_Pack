@@ -66,6 +66,7 @@ def audit_dataset(dataset_dir: Path, report_path: Path | None = None, check_free
     video_hashes: dict[str, dict[str, list[int]]] = {ck: defaultdict(list) for ck in cam_keys}
 
     anomalies: list[dict] = []
+    frozen_videos: list[dict] = []
     task_counts: dict[str, int] = defaultdict(int)
     grasp_r_arm: dict[int, list[np.ndarray]] = defaultdict(list)
     svx_all, avx_all = [], []
@@ -108,6 +109,8 @@ def audit_dataset(dataset_dir: Path, report_path: Path | None = None, check_free
             if check_freeze:
                 fz = sample_video_freeze_check(mp4)
                 if fz["frozen"]:
+                    item = {"ep": ep, "camera": ck, **fz}
+                    frozen_videos.append(item)
                     anomalies.append({"ep": ep, "kind": "frozen_video_stream", "camera": ck, **fz})
 
     duplicate_videos = []
@@ -147,6 +150,7 @@ def audit_dataset(dataset_dir: Path, report_path: Path | None = None, check_free
         "tasks": dict(task_counts),
         "cameras": cam_keys,
         "duplicate_videos": duplicate_videos,
+        "frozen_videos": frozen_videos,
         "grasp_spatial_diversity": diversity,
         "chassis_state_health": chassis_health,
         "anomaly_count": len(anomalies),

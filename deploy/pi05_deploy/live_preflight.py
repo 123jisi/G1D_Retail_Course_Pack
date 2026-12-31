@@ -70,23 +70,9 @@ def main():
     norm_sha256 = None
     lora_r = None
     lora_alpha = None
+    resolved_state_dim = STATE_DIM
+    resolved_action_dim = ACTION_DIM
     try:
-        sys.path.insert(0, str(adapter))
-        ensure_lerobot_importable()
-        import cv2, msgpack, peft, torch, websockets, zmq  # noqa: F401
-        import lerobot  # noqa: F401
-        from vla.g1d_image_client import CAMERA_KEYS, G1DImageClient, THREE_CAMERA_KEYS  # noqa: F401
-        from vla.g1d_observation_builder import G1DObservationBuilder  # noqa: F401
-
-        camera_keys = THREE_CAMERA_KEYS if args.three_camera else CAMERA_KEYS
-        expected_keys = (
-            ('head_camera', 'left_wrist_camera', 'right_wrist_camera')
-            if args.three_camera
-            else ('head_camera', 'right_wrist_camera')
-        )
-        if camera_keys != expected_keys:
-            raise ValueError('camera client subscription does not match selected camera mode')
-
         checkpoint = os.environ.get('PI05_EXPECTED_CHECKPOINT') or 'latest'
         lora_dir, weight = resolve_lora_dir(checkpoint)
         for fname in ('adapter_config.json', 'config.json', 'policy_preprocessor.json', 'policy_postprocessor.json'):
@@ -98,17 +84,43 @@ def main():
         base_dir = resolve_base_model_dir(lora_dir)
         tokenizer_dir = Path(
             os.environ.get('PI05_TOKENIZER_PATH')
-            or os.environ.get('PI05_TOKENIZER_PATH')
             or str(base_dir / 'tokenizer')
         ).expanduser().resolve()
         if not tokenizer_dir.is_dir():
             raise FileNotFoundError(tokenizer_dir)
         norm_stats = resolve_norm_stats_path(lora_dir)
         norm_sha256 = hashlib.sha256(norm_stats.read_bytes()).hexdigest()
+        norm_raw = json.loads(norm_stats.read_text(encoding='utf-8')).get('norm_stats', {})
+        st_q01 = (norm_raw.get('state') or {}).get('q01')
+        ac_q01 = (norm_raw.get('actions') or {}).get('q01')
+        if isinstance(st_q01, list) and len(st_q01) in (26, 28):
+            resolved_state_dim = len(st_q01)
+        if isinstance(ac_q01, list) and len(ac_q01) > 0:
+            resolved_action_dim = len(ac_q01)
         resolved_lora = str(weight)
         resolved_step = infer_checkpoint_step(lora_dir)
         resolved_base = str(base_dir)
         resolved_norm = str(norm_stats)
+    except Exception as exc:
+        problems.append('Checkpoint/base_model/norm_stats check: ' + type(exc).__name__ + ': ' + str(exc))
+
+    try:
+        sys.path.insert(0, str(adapter))
+        ensure_lerobot_importable()
+        import cv2, gymnasium, msgpack, peft, termcolor, torch, websockets, zmq  # noqa: F401
+        import lerobot  # noqa: F401
+        import lerobot.scripts.lerobot_train as _lt  # noqa: F401
+        from vla.g1d_image_client import CAMERA_KEYS, G1DImageClient, THREE_CAMERA_KEYS  # noqa: F401
+        from vla.g1d_observation_builder import G1DObservationBuilder  # noqa: F401
+
+        camera_keys = THREE_CAMERA_KEYS if args.three_camera else CAMERA_KEYS
+        expected_keys = (
+            ('head_camera', 'left_wrist_camera', 'right_wrist_camera')
+            if args.three_camera
+            else ('head_camera', 'right_wrist_camera')
+        )
+        if camera_keys != expected_keys:
+            raise ValueError('camera client subscription does not match selected camera mode')
         inference_imports_ok = True
     except Exception as exc:
         problems.append('Inference/camera/Pi0.5 imports: ' + type(exc).__name__ + ': ' + str(exc))
@@ -141,8 +153,8 @@ def main():
         model_family='pi05',
         action_representation=ACTION_REPRESENTATION,
         control_mode=CONTROL_MODE,
-        state_dim=STATE_DIM,
-        action_dim=ACTION_DIM,
+        state_dim=resolved_state_dim,
+        action_dim=resolved_action_dim,
         inference_imports_ok=inference_imports_ok,
         control_probe_ok=control_probe_ok,
         camera_keys=image_keys,
