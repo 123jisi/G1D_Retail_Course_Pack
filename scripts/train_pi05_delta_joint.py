@@ -625,6 +625,7 @@ def run_train(
         pin_memory=True,
         persistent_workers=True,
         prefetch_factor=2,
+        multiprocessing_context="spawn",
     )
 
     resume_step = 0
@@ -661,6 +662,8 @@ def run_train(
     # Accelerate checks the DataLoader type and reuses its batch sampler when sharding.
     @wraps(stock_dataloader_init)
     def init_training_dataloader(loader, dataset, *args, **kwargs):
+        if kwargs.get("num_workers", 0) > 0:
+            kwargs.setdefault("multiprocessing_context", "spawn")
         if dataset is ds_tr and transition_weight > 1.0 and kwargs.get("batch_sampler") is None:
             kwargs.pop("shuffle", None)
             kwargs["sampler"] = WeightedRandomSampler(
@@ -882,6 +885,10 @@ def run_train(
 
 
 def main() -> None:
+    try:
+        torch.multiprocessing.set_start_method("spawn", force=True)
+    except RuntimeError:
+        pass
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--base-model", type=Path, default=None, help="Path to Pi0.5 base model directory (or set PI05_BASE_MODEL_DIR)")
     ap.add_argument("--output-dir", type=Path, default=DEFAULT_OUT)

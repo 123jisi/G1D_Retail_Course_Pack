@@ -182,42 +182,74 @@ def decode_video_frames_torchvision(
     """
     video_path = str(video_path)
 
-    # set backend
-    keyframes_only = False
-    torchvision.set_video_backend(backend)
-    if backend == "pyav":
-        keyframes_only = True  # pyav doesn't support accurate seek
-
-    # set a video stream reader
-    # TODO(rcadene): also load audio stream at the same time
-    reader = torchvision.io.VideoReader(video_path, "video")
-
     # set the first and last requested timestamps
     # Note: previous timestamps are usually loaded, since we need to access the previous key frame
     first_ts = min(timestamps)
     last_ts = max(timestamps)
 
-    # access closest key frame of the first requested frame
-    # Note: closest key frame timestamp is usually smaller than `first_ts` (e.g. key frame can be the first frame of the video)
-    # for details on what `seek` is doing see: https://pyav.basswood-io.com/docs/stable/api/container.html?highlight=inputcontainer#av.container.InputContainer.seek
-    reader.seek(first_ts, keyframes_only=keyframes_only)
-
-    # load all frames until last requested frame
     loaded_frames = []
     loaded_ts = []
-    for frame in reader:
-        current_ts = frame["pts"]
-        if log_loaded_timestamps:
-            logger.info(f"frame loaded at timestamp={current_ts:.4f}")
-        loaded_frames.append(frame["data"])
-        loaded_ts.append(current_ts)
-        if current_ts >= last_ts:
-            break
 
-    if backend == "pyav":
-        reader.container.close()
+    if hasattr(torchvision.io, "VideoReader"):
+        # set backend
+        keyframes_only = False
+        torchvision.set_video_backend(backend)
+        if backend == "pyav":
+            keyframes_only = True  # pyav doesn't support accurate seek
 
-    reader = None
+        # set a video stream reader
+        # TODO(rcadene): also load audio stream at the same time
+        reader = torchvision.io.VideoReader(video_path, "video")
+
+        # access closest key frame of the first requested frame
+        # Note: closest key frame timestamp is usually smaller than `first_ts` (e.g. key frame can be the first frame of the video)
+        # for details on what `seek` is doing see: https://pyav.basswood-io.com/docs/stable/api/container.html?highlight=inputcontainer#av.container.InputContainer.seek
+        reader.seek(first_ts, keyframes_only=keyframes_only)
+
+        # load all frames until last requested frame
+        for frame in reader:
+            current_ts = frame["pts"]
+            if log_loaded_timestamps:
+                logger.info(f"frame loaded at timestamp={current_ts:.4f}")
+            loaded_frames.append(frame["data"])
+            loaded_ts.append(current_ts)
+            if current_ts >= last_ts:
+                break
+
+        if backend == "pyav":
+            reader.container.close()
+
+        reader = None
+    else:
+        # torchvision >= 0.25 removed torchvision.io.VideoReader; decode directly via PyAV.
+        with av.open(video_path) as container:
+            stream = container.streams.video[0]
+            stream.thread_count = 1
+            if first_ts > 0:
+                offset = int(round(first_ts / float(stream.time_base))) + int(stream.start_time or 0)
+                container.seek(offset, backward=True, any_frame=False, stream=stream)
+            for frame in container.decode(stream):
+                current_ts = float(frame.time) if frame.time is not None else float(frame.pts * stream.time_base)
+                if log_loaded_timestamps:
+                    logger.info(f"frame loaded at timestamp={current_ts:.4f}")
+                loaded_frames.append(
+                    torch.from_numpy(frame.to_ndarray(format="rgb24")).permute(2, 0, 1).contiguous()
+                )
+                loaded_ts.append(current_ts)
+                if current_ts >= last_ts:
+                    break
+            if not loaded_frames or loaded_ts[0] > first_ts + tolerance_s:
+                loaded_frames.clear()
+                loaded_ts.clear()
+                container.seek(0, backward=True, any_frame=False, stream=stream)
+                for frame in container.decode(stream):
+                    current_ts = float(frame.time) if frame.time is not None else float(frame.pts * stream.time_base)
+                    loaded_frames.append(
+                        torch.from_numpy(frame.to_ndarray(format="rgb24")).permute(2, 0, 1).contiguous()
+                    )
+                    loaded_ts.append(current_ts)
+                    if current_ts >= last_ts:
+                        break
 
     query_ts = torch.tensor(timestamps)
     loaded_ts = torch.tensor(loaded_ts)
