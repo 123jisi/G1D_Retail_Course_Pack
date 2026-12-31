@@ -1,0 +1,106 @@
+{
+  "_comment": "G1-D 自主零售实战课程包共享配置（禁止硬编码私人路径；所有字段均可通过命令行外参或环境变量覆盖）",
+  "paths": {
+    "work_root": "./work",
+    "base_model_dir": "<请填写本机 Pi0.5 基座模型目录，如 /path/to/pi05_base_openpi_bf16_lerobot>",
+    "infer_python": "<请填写训练/推理 Python 路径，或留空自动使用当前环境 python3>",
+    "control_python": "<请填写真机控制环境 Python 路径（须放在本机 ext4 盘，勿放外置 USB 盘）>"
+  },
+  "data": {
+    "fps": 30,
+    "raw_inputs": [
+      {
+        "name": "task_green_tea",
+        "path": "<请填写任务 1 原始录包目录 或 LeRobot v2.1 目录/.zip>",
+        "task_prompt": "pick up green tea",
+        "exclude_episodes": []
+      },
+      {
+        "name": "task_cola_return",
+        "path": "<请填写任务 2 原始录包目录 或 LeRobot v2.1 目录/.zip>",
+        "task_prompt": "pick up cola and return",
+        "exclude_episodes": []
+      }
+    ],
+    "lerobot_base_dir": "${work_root}/01_lerobot_base",
+    "audit_report_dir": "${work_root}/02_audit_report",
+    "prepared_dir": "${work_root}/03_prepared_28d",
+    "val_episodes_per_task": 3,
+    "split_seed": 42,
+    "fix_left_arm": true,
+    "left_arm_state_min_span": 0.10,
+    "left_arm_action_min_span": 0.01,
+    "include_chassis_state": true
+  },
+  "train": {
+    "run_dir": "${work_root}/04_train_exports28d",
+    "dataset_id": "course/g1d_retail_dual_task_28d",
+    "steps": 15300,
+    "batch_size": 8,
+    "grad_accum": 1,
+    "lora_rank": 16,
+    "lora_alpha": 16.0,
+    "lr": 2.5e-5,
+    "warmup_steps": 500,
+    "weight_decay": 1e-10,
+    "eval_every": 1000,
+    "save_every": 1000,
+    "transition_weight": 1.0,
+    "state_noise_std": 0.0,
+    "action_loss_delta_scale": 1.0,
+    "gradient_checkpointing": false,
+    "vlm_lora": false,
+    "train_expert_only": true,
+    "tensorboard_port": 6007
+  },
+  "eval": {
+    "checkpoint": "best",
+    "exec_horizon": 10,
+    "chunk_size": 30,
+    "output_dir": "${work_root}/05_openloop_eval"
+  },
+  "deploy": {
+    "checkpoint": "best",
+    "statistics_source": "course_g1d_retail_28d",
+    "runtime_root": "${work_root}/06_deploy_runtime",
+    "home_pose_file": "${work_root}/03_prepared_28d/train_start_pose.json",
+    "server_host": "127.0.0.1",
+    "server_port": 29652,
+    "device": "cuda",
+    "network_interface": "auto",
+    "robot_image_host": "192.168.123.164",
+    "robot_ssh_host": "g1",
+    "mobile_ipc_timeout_s": 0.5,
+    "mobile_remote_cmd": "OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 /home/unitree/miniconda3/envs/tv/bin/python -u /home/unitree/g1d_pi05_onboard/g1d_chassis_worker.py",
+    "default_task": "green_tea",
+    "tasks": {
+      "green_tea": {
+        "prompt": "pick up green tea",
+        "lock_chassis": false
+      },
+      "cola_return": {
+        "prompt": "pick up cola and return",
+        "lock_chassis": false
+      }
+    },
+    "control": {
+      "execution_horizon": 10,
+      "arm_max_velocity": 0.8,
+      "arm_max_accel": 4.0,
+      "envelope_gain": 10.0,
+      "target_ema": 0.45,
+      "te_age_decay": 0.50,
+      "te_arrival_ramp": 0.20,
+      "te_expiration_ramp": 0.20,
+      "rtc": true,
+      "rtc_guidance": 5.0,
+      "rtc_schedule": "EXP",
+      "chunk_smooth_passes": 2,
+      "home_to_train_start": true,
+      "home_max_speed": 0.25,
+      "swap_wrist_cameras": true,
+      "lock_left_arm": true,
+      "lock_left_hand": true
+    }
+  }
+}

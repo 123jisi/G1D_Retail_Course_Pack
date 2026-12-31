@@ -1,0 +1,23 @@
+"""G1-D Upper-Body Only Training Experiment modality configuration.
+
+This intentionally preserves the baseline 77D observation and 44D absolute
+action layout.  Loss masking is implemented separately; no dataset or model
+output shape is changed.
+"""
+from gr00t.configs.data.embodiment_configs import register_modality_config
+from gr00t.data.embodiment_tags import EmbodimentTag
+from gr00t.data.types import ActionConfig, ActionFormat, ActionRepresentation, ActionType, ModalityConfig
+
+STATE_KEYS = ["left_arm.qpos", "right_arm.qpos", "left_arm_pose.qpos", "right_arm_pose.qpos", "left_ee.qpos", "right_ee.qpos", "body.qpos", "torso.height", "torso.qvel", "chassis.qvel"]
+ACTION_KEYS = ["left_arm.qpos", "right_arm.qpos", "left_arm_pose.qpos", "right_arm_pose.qpos", "left_ee.qpos", "right_ee.qpos", "body.qpos", "torso.qvel", "chassis.qvel"]
+VIDEO_KEYS = ["head_left", "left_wrist", "right_wrist"]
+
+register_modality_config({
+    "video": ModalityConfig(delta_indices=[0], modality_keys=VIDEO_KEYS),
+    "state": ModalityConfig(delta_indices=[0], modality_keys=STATE_KEYS),
+    "action": ModalityConfig(
+        delta_indices=list(range(16)), modality_keys=ACTION_KEYS,
+        action_configs=[ActionConfig(rep=ActionRepresentation.ABSOLUTE, type=ActionType.NON_EEF, format=ActionFormat.DEFAULT) for _ in ACTION_KEYS],
+    ),
+    "language": ModalityConfig(delta_indices=[0], modality_keys=["annotation.human.task_description"]),
+}, EmbodimentTag.NEW_EMBODIMENT)

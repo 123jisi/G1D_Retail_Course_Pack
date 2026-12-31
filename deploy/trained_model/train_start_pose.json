@@ -1,0 +1,11 @@
+{
+  "note": "Default safe G1-D dual-arm neutral start pose; overwritten automatically by bin/03_prepare_and_norm.sh into work/03_prepared_28d/train_start_pose.json",
+  "arm14": [
+    0.0338, 0.0259, -0.0038, 0.1843, 0.079, -0.488, 0.0417,
+    -0.0124, -0.0171, 0.0202, 0.2558, -0.1187, -0.4688, -0.0624
+  ],
+  "hand12": [
+    0.0, 0.7, 0.0, 0.0, 0.0, 0.0,
+    0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+  ]
+}
