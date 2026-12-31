@@ -5,6 +5,10 @@
 # Zero hardcoded user paths; supports optional China mirror (--china-mirror).
 set -euo pipefail
 
+# Isolate Conda installs & self-checks from stale ~/.local user-site packages and broken user pip.conf.
+export PYTHONNOUSERSITE=1
+export PIP_CONFIG_FILE="${PIP_CONFIG_FILE:-/dev/null}"
+
 PACK_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 ONLY="all"
 PI05_ENV="g1d-pi05"

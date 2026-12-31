@@ -9,5 +9,5 @@ def control_environment():
     extra = env.get('PI05_CONTROL_EXTRA', str(root / 'control_extra'))
     entries = [str(root), extra, *env.get('PYTHONPATH', '').split(os.pathsep)]
     env['PYTHONPATH'] = os.pathsep.join(dict.fromkeys(x for x in entries if x))
-    env.update(OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1', MKL_NUM_THREADS='1')
+    env.update(OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1', MKL_NUM_THREADS='1', PYTHONNOUSERSITE='1')
     return env

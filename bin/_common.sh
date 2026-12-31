@@ -9,6 +9,7 @@ export COURSE_CONFIG="${COURSE_CONFIG:-$PACK_ROOT/config/course_config.json}"
 # Prevent local WebSocket from being hijacked by shell proxies.
 unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY all_proxy ALL_PROXY
 
+export PYTHONNOUSERSITE=1
 export HF_HUB_OFFLINE=1
 export TRANSFORMERS_OFFLINE=1
 export TOKENIZERS_PARALLELISM=false
