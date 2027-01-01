@@ -161,8 +161,22 @@ class PreTrainedConfig(draccus.ChoiceRegistry, HubMixin, abc.ABC):  # type: igno
         return None
 
     def _save_pretrained(self, save_directory: Path) -> None:
-        with open(save_directory / CONFIG_NAME, "w") as f, draccus.config_type("json"):
+        config_path = save_directory / CONFIG_NAME
+        with open(config_path, "w") as f, draccus.config_type("json"):
             draccus.dump(self, f, indent=4)
+        # draccus<0.10 omits the ChoiceRegistry discriminator key ("type") when
+        # dumping a concrete subclass at the root; ensure it is always persisted.
+        try:
+            with open(config_path) as f:
+                data = json.load(f)
+            if isinstance(data, dict) and "type" not in data:
+                policy_type = getattr(self, "type", None)
+                if policy_type:
+                    data = {"type": policy_type, **data}
+                    with open(config_path, "w") as f:
+                        json.dump(data, f, indent=4)
+        except Exception:
+            pass
 
     @classmethod
     def from_pretrained(
@@ -203,24 +217,63 @@ class PreTrainedConfig(draccus.ChoiceRegistry, HubMixin, abc.ABC):  # type: igno
                     f"{CONFIG_NAME} not found on the HuggingFace Hub in {model_id}"
                 ) from e
 
-        # HACK: Parse the original config to get the config subclass, so that we can
-        # apply cli overrides.
-        # This is very ugly, ideally we'd like to be able to do that natively with draccus
-        # something like --policy.path (in addition to --policy.type)
-        with draccus.config_type("json"):
-            orig_config = draccus.parse(cls, config_file, args=[])
-
         if config_file is None:
             raise FileNotFoundError(f"{CONFIG_NAME} not found in {model_id}")
 
         with open(config_file) as f:
             config = json.load(f)
 
-        config.pop("type")
+        parse_file = config_file
+        inferred_tmp_file: str | None = None
+        if isinstance(config, dict) and "type" not in config:
+            inferred_type: str | None = None
+            if cls is not PreTrainedConfig:
+                try:
+                    inferred_type = PreTrainedConfig.get_choice_name(cls)
+                except Exception:
+                    inferred_type = None
+            if inferred_type is None:
+                train_cfg_path = Path(config_file).parent / "train_config.json"
+                if train_cfg_path.is_file():
+                    try:
+                        inferred_type = json.loads(train_cfg_path.read_text(encoding="utf-8")).get("policy", {}).get("type")
+                    except Exception:
+                        inferred_type = None
+            if inferred_type is None and config.get("pretrained_path"):
+                base_cfg_path = Path(str(config["pretrained_path"])) / CONFIG_NAME
+                if base_cfg_path.is_file():
+                    try:
+                        inferred_type = json.loads(base_cfg_path.read_text(encoding="utf-8")).get("type")
+                    except Exception:
+                        inferred_type = None
+            if inferred_type is None and "paligemma_variant" in config:
+                inferred_type = "pi05"
+            if inferred_type is not None:
+                with tempfile.NamedTemporaryFile("w+", delete=False, suffix=".json") as f:
+                    json.dump({"type": inferred_type, **config}, f)
+                    inferred_tmp_file = f.name
+                    parse_file = inferred_tmp_file
+
+        # HACK: Parse the original config to get the config subclass, so that we can
+        # apply cli overrides.
+        # This is very ugly, ideally we'd like to be able to do that natively with draccus
+        # something like --policy.path (in addition to --policy.type)
+        try:
+            with draccus.config_type("json"):
+                orig_config = draccus.parse(cls, parse_file, args=[])
+        finally:
+            if inferred_tmp_file and os.path.exists(inferred_tmp_file):
+                os.unlink(inferred_tmp_file)
+
+        config.pop("type", None)
         with tempfile.NamedTemporaryFile("w+", delete=False, suffix=".json") as f:
             json.dump(config, f)
-            config_file = f.name
+            stripped_file = f.name
 
         cli_overrides = policy_kwargs.pop("cli_overrides", [])
-        with draccus.config_type("json"):
-            return draccus.parse(orig_config.__class__, config_file, args=cli_overrides)
+        try:
+            with draccus.config_type("json"):
+                return draccus.parse(orig_config.__class__, stripped_file, args=cli_overrides)
+        finally:
+            if os.path.exists(stripped_file):
+                os.unlink(stripped_file)

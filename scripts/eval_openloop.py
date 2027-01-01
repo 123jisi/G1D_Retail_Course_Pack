@@ -228,7 +228,7 @@ def main() -> None:
             non_finite_outputs += int(np.sum(~np.isfinite(chunk)))
         return chunk, dt_ms
 
-    plotted_tasks = set()
+    plotted_per_task: dict[int, int] = {}
     for ep in episodes_meta:
         ep_idx = int(ep["episode_index"])
         tbl = pq.read_table(args.val_dir / f"data/chunk-000/episode_{ep_idx:06d}.parquet").to_pydict()
@@ -282,8 +282,8 @@ def main() -> None:
         ep_results.append(rec)
         print(json.dumps(rec, ensure_ascii=False), flush=True)
 
-        if task_idx not in plotted_tasks:
-            plotted_tasks.add(task_idx)
+        if plotted_per_task.get(task_idx, 0) < 6:
+            plotted_per_task[task_idx] = plotted_per_task.get(task_idx, 0) + 1
             t_s = np.arange(T) / 30.0
             fig, axes = plt.subplots(3, 1, figsize=(11, 8.2), sharex=True)
             fig.suptitle(f"Open-Loop Eval (H={args.chunk_size}, exec={args.exec_horizon}, state={state_dim}D, action_send=0)\nval ep{ep_idx}: \"{task_str}\"")
